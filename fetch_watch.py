@@ -137,6 +137,24 @@ def tga_daily(days=400):
     return [[d, bal[d]] for d in sorted(bal)], flow
 
 
+def write_tga_daily(series, flow):
+    """把每日 TGA 存成 docs/tga_daily.json，給債務日曆、美債危機頁共用 (只抓一次、數字一致)。
+    抓不到時不覆寫，保留上一次的檔案。"""
+    if not series:
+        return
+    keep = series[-260:]  # 約一年工作日
+    payload = {
+        "updated": datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M"),
+        "source": "財政部 Daily Treasury Statement（FiscalData operating_cash_balance）",
+        "unit": "百萬美元",
+        "series": keep,
+        "flows": {d: flow[d] for d, _ in keep if d in flow},
+    }
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "tga_daily.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
+
+
 def nyfed_sofr():
     """NY Fed 官方 SOFR (比 FRED 早幾小時)"""
     start = (TODAY - timedelta(days=365 * 5)).isoformat()
@@ -788,6 +806,7 @@ def main():
         "stage": stage,
         "indicators": out,
     }
+    write_tga_daily(tga_d, tga_flow)
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "watch_data.json")
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, ensure_ascii=False)
