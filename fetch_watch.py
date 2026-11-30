@@ -41,6 +41,7 @@ RULES = {
     "sloos":         {"watch": 20, "alert": 40},      # 淨緊縮比例 (%)
     "twd_chg1m":     {"watch": 3.0, "alert": 5.0},    # USD/TWD 一個月變動絕對值 (%)
     "margin_chg20d": {"watch": 10.0, "alert": 20.0},  # 融資餘額 20 日變動絕對值 (%)
+    "tga_chg5d":     {"watch": 100000, "alert": 200000},  # TGA 5 個工作日增加 (百萬美元)；增加＝抽水
 }
 
 SPARK = {"daily": 130, "weekly": 104, "monthly": 60, "quarterly": 40}
@@ -104,6 +105,37 @@ def mmf_manual():
     with open(MMF_MANUAL, encoding="utf-8") as fh:
         rows = sorted(json.load(fh), key=lambda r: r["date"])
     return rows
+
+TGA_API = ("https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/dts/"
+           "operating_cash_balance")
+
+
+def tga_daily(days=400):
+    """財政部每日報表 (DTS) 的 TGA 餘額；DTS 於隔一個工作日 16:00 ET 公布。
+    2022/4 之後收盤餘額放在「TGA Closing Balance」那一列的 open_today_bal 欄 (百萬美元)。
+    回傳 (餘額序列, {日期: {"dep": 存入, "wd": 支出}})"""
+    start = (TODAY - timedelta(days=days)).isoformat()
+    q = urllib.parse.urlencode({
+        "fields": "record_date,account_type,open_today_bal",
+        "filter": f"record_date:gte:{start}",
+        "sort": "record_date", "page[size]": "2000",
+    })
+    j = json.loads(http_get(f"{TGA_API}?{q}"))
+    bal, flow = {}, {}
+    for r in j.get("data", []):
+        d, t, v = r.get("record_date"), str(r.get("account_type", "")), _num(r.get("open_today_bal"))
+        if not d or v is None or "TGA" not in t:
+            continue
+        if "Closing Balance" in t:
+            bal[d] = v
+        elif "Deposits" in t:
+            flow.setdefault(d, {})["dep"] = v
+        elif "Withdrawals" in t:
+            flow.setdefault(d, {})["wd"] = v
+    if not bal:
+        raise ValueError("DTS 沒有 TGA Closing Balance 資料")
+    return [[d, bal[d]] for d in sorted(bal)], flow
+
 
 def nyfed_sofr():
     """NY Fed 官方 SOFR (比 FRED 早幾小時)"""
@@ -495,6 +527,12 @@ def main():
     except (OSError, ValueError, KeyError) as e:
         print(f"  MMF 手動檔讀取失敗: {e}")
         mmf_rows = []
+    try:
+        tga_d, tga_flow = tga_daily()
+        print(f"  TGA 每日 (DTS): {len(tga_d)} 天，最新 {tga_d[-1][0]}")
+    except Exception as e:  # noqa: BLE001
+        print(f"  TGA 每日 (DTS) 失敗: {e}")
+        tga_d, tga_flow = [], {}
     foreign, margin = twse_foreign_and_margin()
     print(f"  證交所: 外資 {len(foreign)} 天, 融資 {len(margin)} 天")
 
@@ -564,6 +602,24 @@ def main():
     out.append(ind("dxy", "daily", "美元指數 DXY", dxy, "", level(abs(c) if c is not None else None, R["dxy_chg1m"]),
         f"一個月變動 ≥ {R['dxy_chg1m']['watch']}%", "檢查新台幣匯率與外資買賣超",
         "Yahoo DX-Y.NYB（ICE 美元指數）", "1 個月 %", c, 2))
+
+    c1, c5, c20 = chg(tga_d, 1), chg(tga_d, 5), chg(tga_d, 20)
+    tga_note = None
+    if tga_d:
+        fl = tga_flow.get(tga_d[-1][0], {})
+        parts = []
+        if "dep" in fl and "wd" in fl:
+            parts.append(f"當日存入 {fl['dep'] / 1e3:,.1f}B／支出 {fl['wd'] / 1e3:,.1f}B")
+        if c5 is not None:
+            parts.append(f"5 日 {c5 / 1e3:+,.1f}B")
+        if c20 is not None:
+            parts.append(f"20 日 {c20 / 1e3:+,.1f}B")
+        tga_note = "｜".join(parts) or None
+    out.append(ind("tga_daily", "daily", "TGA 財政部帳戶（每日）", tga_d, "百萬美元",
+        level(c5, R["tga_chg5d"]),
+        f"5 日增加 ≥ {R['tga_chg5d']['watch'] // 1000:,}B 黃燈、≥ {R['tga_chg5d']['alert'] // 1000:,}B 紅燈（增加＝抽水）",
+        "先對照稅務日與國債結算日；非稅務日大增才是真的抽水",
+        "財政部 DTS", "1 日", c1, 0, note=tga_note))
 
     # ---------------- 每週 ----------------
     pc = f["WLCFLPCL"]
