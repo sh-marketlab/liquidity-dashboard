@@ -467,7 +467,11 @@ def compute(raw, manual=None):
     if liq.get("reserves"):
         bits.append(f"準備金 {liq['reserves'][1] / 1e6:.2f} 兆（{liq['reserves'][0]}）")
     if liq.get("tga"):
-        bits.append(f"TGA {liq['tga'][1] / 1e6:.2f} 兆")
+        t = f"TGA {liq['tga'][1] / 1e6:.3f} 兆（{liq['tga'][0]}"
+        t += "，每日" if liq.get("tga_daily") else "，週"
+        if liq.get("tga_chg5") is not None:
+            t += f"，5 日 {liq['tga_chg5'] / 1e3:+,.0f}B"
+        bits.append(t + "）")
     stg = W.get("stage") or {}
     if stg.get("name"):
         bits.append(f"每日觀察階段 {stg.get('level')}：{stg['name']}")
@@ -477,7 +481,7 @@ def compute(raw, manual=None):
         "隔夜借錢的利率（SOFR）比 Fed 付給銀行的利率（IORB）高多少，以及銀行有沒有跑去跟 Fed 借急錢（SRF）。",
         "銀行體系現金變緊時，槓桿基金拿不到資金，會被迫賣美債換現金，就是形式 ④。"
         "目前有 SRF 托底、Fed 也在買短債補準備金，所以單看準備金水位不準，要看價格（SOFR−IORB）有沒有被擠上去。",
-        "連動 watch_data.json（NY Fed SOFR、FRED IORB／RPONTSYD）；準備金、TGA 取自 data.json（H.4.1）",
+        "連動 watch_data.json（NY Fed SOFR、FRED IORB／RPONTSYD）；準備金取自 data.json（H.4.1）；TGA 取自 tga_daily.json（財政部 DTS 每日，讀不到時用 H.4.1）",
         None, None, 1, value=(so["value"] * 100 if so.get("value") is not None else None),
         note="・".join(bits) or None, forms=["f4"], spark=so_sp))
     if so.get("date"):
@@ -719,7 +723,18 @@ def read_local(name):
 
 def local_liq():
     sup = read_local("data.json").get("supply") or {}
-    return {k: sup[k][-1] for k in ("reserves", "tga") if sup.get(k)}
+    out = {k: sup[k][-1] for k in ("reserves", "tga") if sup.get(k)}
+    # TGA 優先用每日觀察存下的財政部 DTS 每日值 (比 H.4.1 週資料新幾天)
+    try:
+        ser = read_local("tga_daily.json").get("series") or []
+        if ser and (not out.get("tga") or ser[-1][0] >= out["tga"][0]):
+            out["tga"] = ser[-1]
+            out["tga_daily"] = True
+            if len(ser) > 5:
+                out["tga_chg5"] = ser[-1][1] - ser[-6][1]
+    except Exception as e:  # noqa: BLE001
+        print(f"  ! tga_daily.json 讀不到，TGA 用 H.4.1 週資料: {e}")
+    return out
 
 
 def main():

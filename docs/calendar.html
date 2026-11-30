@@ -63,6 +63,14 @@
   .links{font-size:12px;display:flex;flex-wrap:wrap;gap:14px}
   footer{margin-top:20px;color:var(--faint);font-size:11px}
   #err{display:none;color:var(--amber);font-size:13px}
+  /* 每日 TGA */
+  .tga-head{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:baseline;margin-bottom:8px}
+  .tga-head .v{font-size:24px;font-weight:600}
+  .tga-head .k{font-size:11px;color:var(--muted);margin-right:4px}
+  .tga-head .up{color:var(--amber)} .tga-head .dn{color:var(--teal)}
+  #tgachart svg{width:100%;height:auto;display:block}
+  #tgachart .ax{font-size:10px;fill:var(--muted)}
+  .tga-foot{font-size:11px;color:var(--muted);margin-top:6px}
 </style>
 </head>
 <body>
@@ -74,6 +82,12 @@
 <div id="err">讀不到 calendar_events.json。</div>
 
 <div class="box"><h2>下一個事件</h2><div id="next"></div></div>
+
+<div class="box" id="tgabox"><h2>TGA 每日餘額（財政部 DTS；上升＝從市場抽水）</h2>
+  <div class="tga-head" id="tgahead">載入中…</div>
+  <div id="tgachart"></div>
+  <div class="tga-foot" id="tgafoot"></div>
+</div>
 
 <div class="box"><h2>時間軸（虛線＝今天；琥珀＝債務上限）</h2><div class="tl" id="tl"></div></div>
 
@@ -137,8 +151,49 @@ function render(J){
   }).join("");
 }
 
+// ---------- 每日 TGA：讀每日觀察存下的 tga_daily.json，事件日期標在圖上 ----------
+let EV = [], TGA = null;
+function fmtB(v){ return (v>0?"+":v<0?"−":"")+Math.abs(v/1e3).toLocaleString(undefined,{maximumFractionDigits:1})+"B"; }
+function renderTGA(){
+  const head=document.getElementById("tgahead"), box=document.getElementById("tgachart"), foot=document.getElementById("tgafoot");
+  if(!TGA || !TGA.series || TGA.series.length<2){ head.textContent="讀不到 tga_daily.json（每日觀察下次更新後會出現）"; return; }
+  const S=TGA.series, n=S.length, last=S[n-1], chg=k=>n>k?last[1]-S[n-1-k][1]:null;
+  const cls=v=>v==null?"":(v>0?"up":"dn");
+  const fl=(TGA.flows||{})[last[0]];
+  const stat=(k,v)=>v==null?"":`<span><span class="k">${k}</span><span class="mono ${cls(v)}">${fmtB(v)}</span></span>`;
+  head.innerHTML = `<span class="v mono">${(last[1]/1e6).toFixed(3)} 兆</span><span class="mono k">${last[0]}</span>`
+    + stat("1 日",chg(1)) + stat("5 日",chg(5)) + stat("20 日",chg(20))
+    + (fl&&fl.dep!=null&&fl.wd!=null?`<span><span class="k">當日存入／支出</span><span class="mono">${(fl.dep/1e3).toFixed(1)}B／${(fl.wd/1e3).toFixed(1)}B</span></span>`:"");
+
+  // 最近約 6 個月
+  const pts=S.slice(-130), W=900, H=200, L=46, R=10, Tp=10, B=22;
+  // 右側多留 45 天，讓接下來的稅務日／債限事件先出現在圖上
+  const todayS=iso(new Date()), endS=iso(new Date(Date.now()+45*DAY));
+  const t0=tday(pts[0][0]), t1=Math.max(tday(pts[pts.length-1][0]), tday(endS));
+  const ys=pts.map(p=>p[1]), lo=Math.min(...ys), hi=Math.max(...ys), pad=(hi-lo)*.08||1;
+  const X=d=>L+(tday(d)-t0)/(t1-t0||1)*(W-L-R), Y=v=>Tp+(1-(v-(lo-pad))/((hi+pad)-(lo-pad)))*(H-Tp-B);
+  const path=pts.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(1)+","+Y(p[1]).toFixed(1)).join("");
+  let g="";
+  for(let k=0;k<=3;k++){ const v=lo-pad+((hi+pad)-(lo-pad))*k/3, y=Y(v).toFixed(1);
+    g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="#1E2A40"/><text class="ax mono" x="${L-6}" y="${+y+3}" text-anchor="end">${(v/1e6).toFixed(2)}</text>`; }
+  let mth="", seen={};
+  for(let t=new Date(t0); t.getTime()<=t1; t.setDate(t.getDate()+1)){ if(t.getDate()===1){ const ds=iso(t); mth+=`<text class="ax mono" x="${X(ds).toFixed(1)}" y="${H-6}" text-anchor="middle">${t.getMonth()+1}月</text>`; } }
+  // 事件：TGA、債限類，以及標為 hot 的
+  const t0s=pts[0][0], t1s=endS>pts[pts.length-1][0]?endS:pts[pts.length-1][0];
+  const marks=EV.filter(e=>(e.tag==="TGA"||e.tag==="債限"||e.hot) && e.d>=t0s && e.d<=t1s).map(e=>{
+    const x=X(e.d).toFixed(1);
+    return `<g><line x1="${x}" x2="${x}" y1="${Tp}" y2="${H-B}" stroke="#E0A458" stroke-dasharray="3 3" opacity=".8"/><rect x="${x-6}" y="${Tp}" width="12" height="${H-B-Tp}" fill="transparent"><title>${esc(e.d+"："+e.t)}</title></rect></g>`;
+  }).join("") + (todayS>=t0s&&todayS<=t1s ? `<line x1="${X(todayS).toFixed(1)}" x2="${X(todayS).toFixed(1)}" y1="${Tp}" y2="${H-B}" stroke="#3FB8AF" stroke-dasharray="2 4" opacity=".7"/>` : "");
+  const lp=pts[pts.length-1];
+  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="TGA 每日餘額走勢">${g}${mth}${marks}
+    <path d="${path}" fill="none" stroke="#3FB8AF" stroke-width="1.8"/>
+    <circle cx="${X(lp[0]).toFixed(1)}" cy="${Y(lp[1]).toFixed(1)}" r="3" fill="#3FB8AF"/></svg>`;
+  foot.textContent = "單位：兆美元｜琥珀虛線＝清單裡的 TGA／債限事件（滑鼠移上去看名稱）、青色虛線＝今天，右側留 45 天看接下來的事件｜繳稅日、國債結算日常見單日大跳，非稅務日大增才是真的抽水｜資料更新："+(TGA.updated||"");
+}
+fetch("tga_daily.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{ TGA=j; renderTGA(); }).catch(()=>renderTGA());
+
 fetch("calendar_events.json",{cache:"no-store"}).then(r=>{ if(!r.ok) throw 0; return r.json(); })
-  .then(render).catch(()=>{ document.getElementById("err").style.display="block"; document.getElementById("note").textContent=""; });
+  .then(J=>{ EV=J.events||[]; render(J); renderTGA(); }).catch(()=>{ document.getElementById("err").style.display="block"; document.getElementById("note").textContent=""; });
 </script>
 <script src="site-nav.js"></script>
 </body>
