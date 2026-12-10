@@ -99,11 +99,56 @@ def cnn_fear_greed():
 MMF_MANUAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "mmf_manual.json")
 
 
+MMF_WEEKLY_URLS = [
+    "https://raw.githubusercontent.com/sh-marketlab/us-sector-weekly/main/docs/data/mmf/history.json",
+    "https://sh-marketlab.github.io/us-sector-weekly/data/mmf/history.json",
+]
+
+
+def mmf_from_weekly():
+    """讀 us-sector-weekly 週報匯出的 MMF (docs/data/mmf/history.json)，轉成本檔格式。"""
+    last_err = None
+    for url in MMF_WEEKLY_URLS:
+        try:
+            weeks = json.loads(http_get(url, timeout=30)).get("weeks") or []
+            rows = []
+            for w in weeks:
+                tot = (w.get("total") or {}).get("assets")
+                if not w.get("week_ending") or tot is None:
+                    continue
+                rows.append({
+                    "date": w["week_ending"], "total": tot,
+                    "retail": (w.get("retail") or {}).get("assets"),
+                    "institutional": (w.get("inst") or {}).get("assets"),
+                })
+            if rows:
+                return rows
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+    raise ValueError(f"us-sector-weekly MMF 讀取失敗: {last_err}")
+
+
 def mmf_manual():
-    """ICI 擋 GitHub 主機，MMF 改為手動：每週把 ICI 表格的 Total / Retail / Institutional
-    加一行到 docs/mmf_manual.json (十億美元)"""
+    """MMF 以 us-sector-weekly 週報為準 (每週在週報補 ICI 數字即可)。
+    ICI 擋 GitHub 主機，所以不直接抓 ICI。
+    docs/mmf_manual.json 保留較早的歷史，也是週報讀不到時的備援；
+    讀到週報時把合併結果寫回此檔，weekly-lab 讀這個檔所以也會同步。"""
     with open(MMF_MANUAL, encoding="utf-8") as fh:
-        rows = sorted(json.load(fh), key=lambda r: r["date"])
+        local = {r["date"]: r for r in json.load(fh)}
+    try:
+        remote = mmf_from_weekly()
+    except ValueError as e:
+        print(f"  {e}；改用 docs/mmf_manual.json")
+        return sorted(local.values(), key=lambda r: r["date"])
+    merged = dict(local)
+    for r in remote:  # 週報優先；週報缺零售/機構時沿用本地值
+        old = merged.get(r["date"], {})
+        merged[r["date"]] = {k: (r[k] if r.get(k) is not None else old.get(k))
+                             for k in ("date", "total", "retail", "institutional")}
+    rows = sorted(merged.values(), key=lambda r: r["date"])
+    with open(MMF_MANUAL, "w", encoding="utf-8") as fh:
+        fh.write("[\n" + ",\n".join("  " + json.dumps(r, ensure_ascii=False) for r in rows) + "\n]\n")
+    print(f"  MMF 週報: {len(remote)} 週，合併後 {len(rows)} 筆，最新 {rows[-1]['date']}")
     return rows
 
 TGA_API = ("https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/dts/"
@@ -541,7 +586,7 @@ def main():
     vix, vix_fast = prefer_fresh(safe("VIX (Yahoo)", yahoo, "^VIX"), f["VIXCLS"])
     try:
         mmf_rows = mmf_manual()
-        print(f"  MMF 手動: {len(mmf_rows)} 筆")
+        print(f"  MMF: {len(mmf_rows)} 筆")
     except (OSError, ValueError, KeyError) as e:
         print(f"  MMF 手動檔讀取失敗: {e}")
         mmf_rows = []
@@ -669,12 +714,17 @@ def main():
     mmf_note = None
     if len(mmf_rows) >= 2:
         p0, p1 = mmf_rows[-2], mmf_rows[-1]
-        mmf_note = (f"零售 {p1['retail']:,.2f}（{p1['retail'] - p0['retail']:+.2f}）｜"
-                    f"機構 {p1['institutional']:,.2f}（{p1['institutional'] - p0['institutional']:+.2f}）")
+        parts = []
+        for k, lab in (("retail", "零售"), ("institutional", "機構")):
+            if p1.get(k) is None:
+                continue
+            dv = f"（{p1[k] - p0[k]:+.2f}）" if p0.get(k) is not None else ""
+            parts.append(f"{lab} {p1[k]:,.2f}{dv}")
+        mmf_note = "｜".join(parts) or None
     out.append(ind("mmf", "weekly", "MMF 貨幣基金總資產", mmf, "十億美元", "info",
         "與 RRP、淨流動性一起看；週變動主要反映資金淨流入/流出",
         "MMF 增加而 RRP 沒增加＝錢停在 T-bill；機構型大減＝資金流回風險資產或被提領",
-        "ICI（手動輸入，docs/mmf_manual.json）", "1 週", chg(mmf, 1), 2, note=mmf_note))
+        "ICI（取自 us-sector-weekly 週報）", "1 週", chg(mmf, 1), 2, note=mmf_note))
 
     sf = f["STLFSI4"]
     c = chg(sf, 4)

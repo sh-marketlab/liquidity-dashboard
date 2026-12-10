@@ -67,6 +67,7 @@ jobs:
           git add docs/data.json docs/cycle_data.json
           git add docs/watch_data.json || true
           git add docs/tga_daily.json || true
+          git add docs/mmf_manual.json || true
           git add docs/treasury_data.json || true
           git add docs/escape_data.json || true
           git add docs/escape_history.json || true
