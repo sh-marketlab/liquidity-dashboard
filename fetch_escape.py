@@ -20,6 +20,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
+from q1_checkpoints import evaluate_q1
 from fetch_watch import (FRED_KEY, TODAY, _num, _rows, bdays_between, fred, http_get,
                          last_us_session, twse_days, yahoo)
 
@@ -547,9 +548,10 @@ def main():
     print("FRED...")
     f = {sid: safe(sid, fred, sid, years=3) for sid in [
         "DGS10", "DGS2", "DFEDTARU", "BAMLH0A0HYM2", "UNRATE", "CPILFESL", "SAHMREALTIME",
-        "IC4WSA", "NFCI", "VIXCLS", "SP500", "DEXJPUS", "DEXTAUS"]}
+        "IC4WSA", "NFCI", "VIXCLS", "SP500", "DEXJPUS", "DEXTAUS",
+        "DFEDTARL", "WRESBAL", "DGS3MO"]}
     print("財政部 / Yahoo...")
-    ty = safe("財政部殖利率", treasury_yields, default={})
+    ty = safe("財政部殖利率", treasury_yields, ("3 Mo", "2 Yr", "10 Yr"), default={})
     y10 = fresher(ty.get("10 Yr", []), f["DGS10"])
     y2 = fresher(ty.get("2 Yr", []), f["DGS2"])
     spx = fresher(safe("^GSPC", yahoo, "^GSPC", "2y"), f["SP500"])
@@ -557,6 +559,8 @@ def main():
     jpy = fresher(safe("JPY=X", yahoo, "JPY=X", "1y"), f["DEXJPUS"])
     twd = fresher(safe("TWD=X", yahoo, "TWD=X", "1y"), f["DEXTAUS"])
     twii = safe("^TWII", yahoo, "^TWII", "2y")
+    move = safe("^MOVE", yahoo, "^MOVE", "1y")
+    bill3m = fresher(ty.get("3 Mo", []), f["DGS3MO"])
     print("市場寬度（S&P 500 成分股）...")
     br = safe("breadth", breadth_200, default={}) or {}
     print("分析師預估 / 資本支出 (yfinance)...")
@@ -663,6 +667,19 @@ def main():
     ev = evaluate(x)
     en, rn = next_steps(ev)
 
+    # 2027 Q1 推演 checkpoint（q1_checkpoints.py）；TGA 讀每日觀察存下的 tga_daily.json
+    try:
+        with open(os.path.join(DOCS, "tga_daily.json"), encoding="utf-8") as fh:
+            tga = json.load(fh).get("series") or []
+    except (OSError, ValueError):
+        tga = []
+    try:
+        q1 = evaluate_q1(y2, y10, f["DFEDTARL"], hy, f["WRESBAL"], move, bill3m, tga, manual.get("q1_plan"))
+        print(f"Q1 checkpoint：曲線 {q1['curve'].get('shape')}／信用 {q1['credit'].get('name')}／資金 {q1['funding']['name']}")
+    except Exception as e:  # noqa: BLE001
+        print(f"Q1 checkpoint 失敗: {e}")
+        q1 = None
+
     # -------- 組輸出 --------
     meta = {
         "us10y": ("1", "美 10 年期殖利率", y10, "%", "daily", "> 5% 紅", "財政部 / FRED DGS10", 2),
@@ -766,6 +783,7 @@ def main():
         "events": events,
         "history": hist[-260:],
         "rules": RULES,
+        "q1": q1,
     }
     with open(OUT, "w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=1)
