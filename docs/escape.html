@@ -116,6 +116,18 @@
   #install{display:none;font-size:12px;color:var(--muted);background:var(--panel2);border:1px dashed var(--line);border-radius:8px;padding:8px 10px;margin-bottom:12px}
   #install button{background:var(--blue);color:#fff;border:0;border-radius:6px;padding:4px 10px;margin-left:6px;font-size:12px}
   #empty{display:none}
+
+  /* 2027 Q1 推演 checkpoint */
+  .q1c .big{font-size:17px;font-weight:700;margin:10px 0 2px}
+  .q1c .why{font-size:12.5px;color:var(--muted);margin-bottom:8px}
+  .q1c .nums{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin:6px 0 8px}
+  .q1c .nums b{color:var(--ink);font-weight:500}
+  .q1c .cl ul{margin-top:4px}
+  .q1c .cl li{grid-template-columns:22px 34px 1fr}
+  .q1c .plan{display:grid;grid-template-columns:52px 1fr;gap:4px 8px;font-size:12.5px;margin-top:8px}
+  .q1c .plan span:nth-child(odd){color:var(--muted)}
+  .q1c .win{font-size:11.5px;color:var(--faint);margin-top:6px}
+  .q1note{font-size:12px;color:var(--muted);margin:-2px 0 10px}
 </style>
 </head>
 <body>
@@ -142,6 +154,14 @@
     <div class="act" id="act"></div>
     <div class="chips" id="chips"></div>
     <div class="warn" id="warn"></div>
+  </div>
+
+  <div id="q1wrap" style="display:none">
+    <h2>2027 Q1 推演 checkpoint <span>依推演報告的三組判讀，用數據自動判定目前走到哪個方向</span></h2>
+    <div class="q1note" id="q1note"></div>
+    <div class="card q1c" id="q1-curve"></div>
+    <div class="card q1c" id="q1-credit"></div>
+    <div class="card q1c" id="q1-fund"></div>
   </div>
 
   <h2>11 項訊號 <span>點開看規則、來源與走勢</span></h2>
@@ -187,6 +207,13 @@
         <li>高收益債紅燈 → 2007 次貸／2000 網路泡沫型（跌幅大）</li>
         <li>高收益債沒紅、2 年期 &gt; 利率上限、核心 CPI 黃或紅 → 2022 空頭型（跌得淺、拖得久）</li>
         <li>2 年期 ≤ 利率上限、核心 CPI 綠 → 2023 年 10 月型（多頭）</li>
+      </ul>
+      <h4>2027 Q1 推演 checkpoint</h4>
+      <ul>
+        <li>① 曲線：看近 10 個交易日 2Y、10Y 的變動。兩者平均上升＝熊、下跌＝牛；10Y 比 2Y 多變動 ≥ 5bp＝陡、少 ≥ 5bp＝平。2Y、10Y 都升 ≥ 25bp 且（準備金 &lt; 2.8 兆或 HY ≥ 4% 擴大）＝全線急彈（第二階段）；牛陡且 2Y 跌破政策利率下限、單週跌 ≥ 20bp＝第三階段。</li>
+        <li>② HY × 2Y：A＝HY ≥ 4% 且 2Y 守在政策利率下限之上；B＝HY ≥ 4% 且 2Y 單週跌 ≥ 20bp、跌破下限（HY ≥ 5% 為恐慌尖峰）；C＝HY 近 60 日高點 ≥ 4.5% 後回落 ≥ 0.5、2Y 低於下限且 5 日變動 ±10bp 內；MOVE、3M T-bill 回落為輔助。</li>
+        <li>③ 資金切分：HY 階段 C 且債務上限不在談判中＝第三階段；準備金 &lt; 2.8 兆、HY ≥ 4%、債務上限談判中、曲線全線急彈任一成立＝第二階段；其餘＝第一階段。</li>
+        <li>政策利率下限自動讀 FRED DFEDTARL；門檻都在 q1_checkpoints.py 的 Q1_RULES。</li>
       </ul>
       <h4>資料說明</h4>
       <ul>
@@ -248,6 +275,48 @@ function histChart(h){
     <span class="mono">${esc(h[0].d)} → ${esc(h[n-1].d)}</span></div>`;
 }
 
+function q1list(items){
+  return '<div class="cl"><ul>' + items.map(c => `<li class="${c.on?'on':''}"><span class="ic">${c.on===true?'✅':c.on===false?'▫️':'❔'}</span><span class="id">${esc(c.id)}</span><span>${esc(c.text)}${c.on===null?' <span style="color:var(--faint)">（無法確認）</span>':''}</span></li>`).join('') + '</ul></div>';
+}
+function renderQ1(q){
+  if(!q){ $('q1wrap').style.display = 'none'; return; }
+  $('q1wrap').style.display = 'block';
+  const CC = {1:'var(--amber)',2:'var(--red)',3:'var(--teal)'};
+  const KC = {0:'var(--faint)',1:'var(--red)',2:'var(--amber)',3:'var(--teal)'};
+  const n2 = v => v===null||v===undefined ? '—' : (+v).toFixed(2);
+  const bp = v => v===null||v===undefined ? '—' : (v>0?'+':'')+Math.round(v)+'bp';
+  $('q1note').innerHTML = `華許縮表方案：<b>${esc(q.walsh_plan||'未填')}</b>　債務上限：<b>${esc(q.debt_ceiling||'未填')}</b>　<span style="color:var(--faint)">（在 docs/escape_manual.json 的 q1_plan 修改）</span>`
+    + (q.note ? `<br>${esc(q.note)}` : '');
+
+  // 1. 殖利率曲線
+  const c = q.curve, cn = c.nums || {};
+  const el1 = $('q1-curve');
+  el1.innerHTML = `<div class="k">① 殖利率曲線（10Y − 2Y）</div><div class="lad" id="q1l1"></div>
+    <div class="big" style="color:${CC[c.stage]||'var(--muted)'}">${esc(c.label||c.shape)}</div><div class="why">${esc(c.meaning)}</div>
+    <div class="nums mono"><span>2Y <b>${n2(cn.y2)}%</b></span><span>10Y <b>${n2(cn.y10)}%</b></span><span>利差 <b>${n2(cn.spread)}</b></span>
+      <span>10 日：2Y ${bp(cn.d2_10d)}、10Y ${bp(cn.d10_10d)}、利差 ${bp(cn.dspread_10d)}</span><span>政策利率下限 <b>${n2(cn.floor)}%</b></span><span>${esc(cn.date||'')}</span></div>
+    ${q1list(c.checks)}${spark(c.spark_spread, CC[c.stage]||'var(--muted)')}`;
+  if(c.stage) ladder($('q1l1'), '曲線階段', c.stage, q.stages.curve, CC, '');
+
+  // 2. HY × 2Y
+  const k = q.credit, kn = k.nums || {};
+  $('q1-credit').innerHTML = `<div class="k">② HY OAS × 2Y 連動：買點性質</div><div class="lad" id="q1l2"></div>
+    <div class="big" style="color:${KC[k.stage]??'var(--muted)'}">${esc(k.name)}</div><div class="why">${esc(k.action)}${k.stage===3?`（輔助條件 ${k.c_support}/2 成立）`:''}</div>
+    <div class="nums mono"><span>HY <b>${n2(kn.hy)}%</b>（20 日 ${bp(kn.hy_20d_bp)}，60 日高 ${n2(kn.hy_peak60)}%）</span><span>2Y <b>${n2(kn.y2)}%</b>（5 日 ${bp(kn.y2_5d_bp)}）</span>
+      <span>MOVE <b>${kn.move==null?'—':(+kn.move).toFixed(1)}</b></span><span>3M <b>${n2(kn.bill3m)}%</b></span></div>
+    ${q1list(k.checks)}`;
+  if(k.stage!==null && k.stage!==undefined) ladder($('q1l2'), '信用 × 利率', k.stage, q.stages.credit, KC, '');
+
+  // 3. 資金切分
+  const f = q.funding;
+  $('q1-fund').innerHTML = `<div class="k">③ Q1 資金切分節奏</div><div class="lad" id="q1l3"></div>
+    <div class="big" style="color:${CC[f.stage]}">數據判定：${esc(f.name)}</div>
+    <div class="plan"><span>白隊</span><span>${esc(f.white)}</span><span>藍隊</span><span>${esc(f.blue)}</span><span>BIL</span><span>${esc(f.bil)}</span></div>
+    <div class="win">${esc(f.window)}；均線（週 52MA、日 200／240／365MA）、黃金／BTC 開關要對照個股自行確認</div>
+    ${q1list(f.checks)}`;
+  ladder($('q1l3'), '資金切分', f.stage, q.stages.funding, CC, '');
+}
+
 async function load(){
   let d;
   try{
@@ -304,6 +373,7 @@ async function load(){
     <div class="dt mono ${a.stale?'stale':''}">${esc(a.date||'')}${a.stale?' 過期':''}</div></div>`).join('');
 
   histChart(d.history);
+  renderQ1(d.q1);
 
   const today = new Date().toISOString().slice(0,10);
   const soon = new Date(Date.now() + 7*864e5).toISOString().slice(0,10);
