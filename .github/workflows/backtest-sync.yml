@@ -1,0 +1,61 @@
+name: Backtest cross_sync thresholds
+
+# 手動：Actions → Backtest cross_sync thresholds → Run workflow
+# 自動：PR 改到 cross_sync.py（門檻）或回測程式時
+# 只讀取、只產生報告，不會改門檻也不會 commit
+on:
+  workflow_dispatch:
+    inputs:
+      horizon:
+        description: '亮燈後看幾個交易日'
+        default: '20'
+      dd:
+        description: '跌幾 % 算命中'
+        default: '5'
+      event:
+        description: '從高點跌幾 % 算大跌事件'
+        default: '7'
+  pull_request:
+    paths:
+      - cross_sync.py
+      - backtest_sync.py
+      - tests/test_backtest_sync.py
+      - .github/workflows/backtest-sync.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backtest-sync-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test
+        run: |
+          pip install --quiet pytest
+          python -m pytest -q tests/test_cross_sync.py tests/test_backtest_sync.py
+
+      - name: Backtest
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          HORIZON: ${{ inputs.horizon || '20' }}
+          DD: ${{ inputs.dd || '5' }}
+          EVENT: ${{ inputs.event || '7' }}
+        run: |
+          python backtest_sync.py --out backtest_out --horizon "$HORIZON" --dd "$DD" --event "$EVENT"
+          cat backtest_out/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sync-backtest
+          path: backtest_out/
