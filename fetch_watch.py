@@ -12,6 +12,7 @@ import re
 import time
 import urllib.parse
 import urllib.request
+from credit_tiers import FRED_IDS as CREDIT_TIER_IDS, evaluate_tiers
 from datetime import date, datetime, timedelta, timezone
 
 FRED_KEY = os.environ.get("FRED_API_KEY", "").strip()
@@ -570,12 +571,12 @@ def main():
         raise SystemExit(1)
 
     print("FRED...")
-    f = {sid: safe(sid, fred, sid) for sid in [
+    f = {sid: safe(sid, fred, sid) for sid in dict.fromkeys(CREDIT_TIER_IDS + [
         "BAMLH0A0HYM2", "SOFR", "IORB", "RPONTSYD", "DGS2", "VIXCLS", "T10Y2Y",
         "WLCFLPCL", "WRBWFRBL", "WDTGAL", "WLRRAL", "WALCL", "STLFSI4", "ICSA",
         "CPIAUCSL", "CPILFESL", "PPIFIS", "PCEPILFE", "PAYEMS", "UNRATE", "SAHMREALTIME",
         "UMCSENT", "MICH", "DRTSCILM", "THREEFYTP10", "DEXTAUS",
-    ]}
+    ])}
     print("其他來源...")
     move = safe("MOVE", yahoo, "^MOVE")
     dxy_s = safe("DXY", yahoo, "DX-Y.NYB")
@@ -856,6 +857,12 @@ def main():
         "stage": stage,
         "indicators": out,
     }
+    try:
+        ct = evaluate_tiers({sid: f.get(sid) or [] for sid in CREDIT_TIER_IDS})
+        payload["credit_tiers"] = ct
+        print(f"  信用分層：{ct['name']}（擴大中：{'、'.join(ct['widening']) or '無'}）")
+    except Exception as e:  # noqa: BLE001
+        print(f"  信用分層失敗: {e}")
     write_tga_daily(tga_d, tga_flow)
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "watch_data.json")
     with open(path, "w", encoding="utf-8") as fh:

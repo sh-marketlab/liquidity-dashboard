@@ -90,6 +90,38 @@
   .s-alert .rule .a{color:var(--red)} .s-watch .rule .a{color:var(--amber)}
   .rule .nt{color:var(--faint);font-size:11px}
 
+  /* 信用分層 */
+  .ct-verdict{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;padding:10px 4px 4px}
+  .ct-verdict b{font-size:15px}
+  .ct-verdict .tx{font-size:12.5px;color:var(--muted)}
+  .ct-ladder{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:6px 4px 4px}
+  .ct-ladder div{font-size:11px;text-align:center;padding:4px 2px;border-radius:4px;background:var(--panel2);color:var(--faint);border:1px solid var(--line)}
+  .ct-ladder div.on{color:var(--c);border-color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
+  .ct-notes{font-size:12px;color:var(--amber);padding:2px 4px 6px}
+  .ct-row{display:grid;grid-template-columns:minmax(120px,1.1fr) 70px 120px 170px minmax(0,1.5fr);gap:12px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--panel2);font-size:13px}
+  .ct-row.head{font-size:10.5px;color:var(--faint);letter-spacing:.06em;padding:6px 4px}
+  .ct-row .nm small{display:block;font-size:10.5px;color:var(--faint)}
+  .ct-row .v{text-align:right;font-weight:600}
+  .ct-row .c{text-align:right}
+  .ct-row .c small{display:block;font-size:10.5px;color:var(--faint)}
+  .w{color:var(--red)} .t{color:var(--teal)}
+  .pbar{position:relative;height:8px;border-radius:4px;background:linear-gradient(90deg,rgba(63,184,175,.25),rgba(224,164,88,.25) 60%,rgba(226,96,107,.35))}
+  .pbar i{position:absolute;top:-3px;width:4px;height:14px;border-radius:2px;background:var(--ink);transform:translateX(-2px)}
+  .pbar-l{display:flex;justify-content:space-between;font-size:10px;color:var(--faint);margin-top:2px}
+  .ct-row.ref{opacity:.75}
+  .ct-row.gap .nm{color:var(--muted)}
+  .heat{margin:12px 4px 0}
+  .heat .hr{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px;align-items:center;margin-bottom:3px;font-size:11px;color:var(--muted)}
+  .heat .cells{display:flex;gap:1px;height:16px}
+  .heat .cells span{flex:1;border-radius:1px}
+  .heat .ax{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px;font-size:10px;color:var(--faint)}
+  .heat .ax div{display:flex;justify-content:space-between}
+  @media (max-width:860px){
+    .ct-row{grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"n v c" "p p p" "r r r";row-gap:4px}
+    .ct-row .nm{grid-area:n} .ct-row .v{grid-area:v} .ct-row .c{grid-area:c} .ct-row .p{grid-area:p} .ct-row .r{grid-area:r}
+    .ct-row.head{display:none}
+  }
+
   details.silent{margin-top:26px}
   details.silent summary{cursor:pointer;font-size:13px;letter-spacing:.14em;color:var(--muted);border-bottom:1px solid var(--line);padding-bottom:8px}
   details.silent summary span{font-size:11px;letter-spacing:.04em;color:var(--faint);margin-left:10px}
@@ -304,6 +336,60 @@ function row(i){
   </div>`;
 }
 
+// ---------- 信用利差分層 ----------
+const CT_C = {0:"var(--teal)",1:"var(--amber)",2:"var(--amber)",3:"var(--red)",4:"var(--red)"};
+function heatColor(p){
+  if(p===null||p===undefined) return "var(--panel2)";
+  // 0→青、50→灰、80→琥珀、100→紅
+  const stops=[[0,[63,184,175]],[50,[46,58,80]],[80,[224,164,88]],[100,[226,96,107]]];
+  let a=stops[0],b=stops[stops.length-1];
+  for(let k=0;k<stops.length-1;k++){ if(p>=stops[k][0]&&p<=stops[k+1][0]){a=stops[k];b=stops[k+1];break;} }
+  const t=(p-a[0])/((b[0]-a[0])||1), c=a[1].map((x,j)=>Math.round(x+(b[1][j]-x)*t));
+  return `rgb(${c.join(",")})`;
+}
+function pbar(p,lo,hi,dec){
+  if(p===null||p===undefined) return "—";
+  return `<div class="pbar"><i style="left:${p}%"></i></div><div class="pbar-l mono"><span>${lo==null?"":lo.toFixed(dec)}</span><span>一年 ${p}%</span><span>${hi==null?"":hi.toFixed(dec)}</span></div>`;
+}
+function chgCell(bp,pct,mv){
+  if(bp===null||bp===undefined) return "—";
+  const cls = mv==="widen"?"w":mv==="tight"?"t":"";
+  return `<span class="${cls}">${bp>0?"+":""}${Math.round(bp)}bp</span><small>${pct==null?"":(pct>0?"+":"")+pct.toFixed(1)+"%"}</small>`;
+}
+function renderCredit(ct){
+  if(!ct||!ct.tiers) return "";
+  const names=["平靜","底層 CCC","中層 B","頂層 BB","投資等級 BBB"];
+  const lad=names.map((n,k)=>`<div class="${k===ct.level?"on":""}" style="--c:${CT_C[k]}">${n}</div>`).join("");
+  const tierRow=(r,cls="")=>r.value==null?"":`<div class="ct-row ${cls}">
+    <div class="nm">${r.name}<small>${r.desc||""}</small></div>
+    <div class="v mono">${r.value.toFixed(2)}%</div>
+    <div class="c mono">${chgCell(r.chg_bp,r.chg_pct,r.move)}</div>
+    <div class="p">${pbar(r.pct1y,r.lo1y,r.hi1y,2)}</div>
+    <div class="r" style="font-size:12px;color:var(--muted)">${r.move==="widen"?'<span class="w">擴大中</span>':r.move==="tight"?'<span class="t">收斂中</span>':"持平"}${r.hot?'｜<span style="color:var(--amber)">一年高檔</span>':""}<span class="mono" style="color:var(--faint)">｜前一週中位數 ${r.base_week==null?"—":r.base_week.toFixed(2)}%</span></div>
+  </div>`;
+  const gapRow=g=>`<div class="ct-row gap">
+    <div class="nm">${g.name}</div><div class="v mono">${g.value.toFixed(2)}</div>
+    <div class="c mono">${chgCell(g.chg_bp,null,"")}</div><div class="p">${pbar(g.pct1y,null,null,2)}</div>
+    <div class="r" style="font-size:12px;color:var(--muted)">${g.chg_bp<=-5?"差距縮小：上一層追上來，或下一層好轉":g.chg_bp>=5?"差距拉大：下一層惡化較快":"持平"}</div></div>`;
+  // 熱力圖
+  const H=ct.heat||{}, base=H.ccc||[];
+  const rowsH=[["bbb","BBB"],["bb","BB"],["b","單 B"],["ccc","CCC 以下"]].map(([k,n])=>{
+    const m=Object.fromEntries((H[k]||[]).map(x=>[x[0],x[1]]));
+    return `<div class="hr"><span>${n}</span><div class="cells">${base.map(([d])=>`<span style="background:${heatColor(m[d])}" title="${d} ${n}：一年位置 ${m[d]??"—"}%"></span>`).join("")}</div></div>`;
+  }).join("");
+  const heat = base.length?`<div class="heat">${rowsH}<div class="ax"><span></span><div class="mono"><span>${base[0][0]}</span><span>每格一天，顏色＝當天在自己一年內的位置（青低、紅高）；由下往上變紅＝風險往上層蔓延</span><span>${base[base.length-1][0]}</span></div></div></div>`:"";
+  return `<section><h2 class="sec"><b>信用利差分層</b><span>風險停在哪一層、往哪一層移動｜變動＝最新值 vs 前一週中位數</span></h2>
+    <div class="ct-verdict"><b style="color:${CT_C[ct.level]}">${ct.name}</b><span class="tx">${ct.text}</span></div>
+    <div class="ct-ladder">${lad}</div>
+    ${(ct.notes||[]).length?`<div class="ct-notes">${ct.notes.map(n=>"⚠ "+n).join("<br>")}</div>`:""}
+    <div class="ct-row head"><div>評等</div><div style="text-align:right">OAS</div><div style="text-align:right">vs 前一週中位數</div><div>一年位置</div><div>狀態</div></div>
+    ${ct.tiers.map(r=>tierRow(r)).join("")}${tierRow(ct.ref,"ref")}
+    <div class="ct-row head" style="margin-top:6px"><div>層與層的差距</div><div style="text-align:right">百分點</div><div style="text-align:right">vs 前一週中位數</div><div>一年位置</div><div></div></div>
+    ${(ct.gaps||[]).map(gapRow).join("")}
+    ${heat}
+  </section>`;
+}
+
 function render(d){
   document.getElementById("updated").textContent = "程式執行 " + d.updated;
   const asof = document.getElementById("asof");
@@ -323,10 +409,12 @@ function render(d){
     ? "⚠ 判斷用的資料過期：" + s.stale.join("、") + "。今天的階段可能不準，先到原始來源確認。" : "";
 
   const hot = d.indicators.filter(i=>i.status==="alert").concat(d.indicators.filter(i=>i.status==="watch"));
-  document.getElementById("flags").innerHTML = hot.length ? hot.map(i=>
+  const ct = d.credit_tiers;
+  const ctFlag = ct && ct.level>=2 ? `<div class="flagrow"><span class="flag-dot" style="color:${CT_C[ct.level]}">●</span><span>信用分層：${ct.name}</span><span class="t">${ct.text}</span></div>` : "";
+  document.getElementById("flags").innerHTML = ctFlag + (hot.length ? hot.map(i=>
     `<div class="flagrow"><span class="flag-dot" style="color:${i.status==="alert"?"var(--red)":"var(--amber)"}">●</span>
      <span>${i.name} <span class="mono">${fmtVal(i,i.value)}</span>${i.stale?'<span class="stale-tag">過期</span>':""}</span><span class="t">${i.status==="alert"?i.action:(i.note||i.rule)}</span></div>`).join("")
-    : '<div class="empty">今天沒有黃燈或紅燈。看完行事曆就可以關掉了。</div>';
+    : (ctFlag ? "" : '<div class="empty">今天沒有黃燈或紅燈。看完行事曆就可以關掉了。</div>'));
 
   const na = d.indicators.filter(i=>i.status==="na").map(i=>i.name);
   const byId = Object.fromEntries(d.indicators.map(i=>[i.id,i]));
@@ -334,7 +422,8 @@ function render(d){
   const core = TIERS.map(([t,sub,ids])=>{
     const items=ids.map(id=>byId[id]).filter(Boolean);
     if(!items.length) return "";
-    return `<section><h2 class="sec"><b>${t}</b><span>${sub}</span></h2>${items.map(row).join("")}</section>`;
+    return `<section><h2 class="sec"><b>${t}</b><span>${sub}</span></h2>${items.map(row).join("")}</section>`
+      + (t==="每日核心" ? renderCredit(d.credit_tiers) : "");
   }).join("");
   const rest = d.indicators.filter(i=>!shown.has(i.id));
   const lit = rest.filter(i=>i.status==="watch"||i.status==="alert");
