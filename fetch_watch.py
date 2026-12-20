@@ -12,6 +12,7 @@ import re
 import time
 import urllib.parse
 import urllib.request
+from cross_sync import evaluate_sync
 from credit_tiers import FRED_IDS as CREDIT_TIER_IDS, evaluate_tiers
 from datetime import date, datetime, timedelta, timezone
 
@@ -207,6 +208,16 @@ def nyfed_sofr():
     data = json.loads(http_get("https://markets.newyorkfed.org/api/rates/secured/sofr/search.json"
                                f"?startDate={start}&endDate={TODAY.isoformat()}"))
     out = [[r["effectiveDate"], float(r["percentRate"])] for r in data["refRates"] if r.get("percentRate") is not None]
+    return sorted(out)
+
+
+def nyfed_sofr_p99():
+    """NY Fed SOFR 第 99 百分位（最貴那 1% 的成交利率；資金緊時先跳）"""
+    start = (TODAY - timedelta(days=400)).isoformat()
+    data = json.loads(http_get("https://markets.newyorkfed.org/api/rates/secured/sofr/search.json"
+                               f"?startDate={start}&endDate={TODAY.isoformat()}"))
+    out = [[r["effectiveDate"], float(r["percentPercentile99"])] for r in data["refRates"]
+           if r.get("percentPercentile99") is not None]
     return sorted(out)
 
 
@@ -521,6 +532,17 @@ def diff_series(s):
     return [[s[i][0], round(s[i][1] - s[i - 1][1], 1)] for i in range(1, len(s))]
 
 
+def _ffill_on(s, dates):
+    """序列往前補值對齊到 dates（IORB 只在 FOMC 調整）"""
+    out, k, cur = {}, 0, None
+    for d in sorted(dates):
+        while k < len(s) and s[k][0] <= d:
+            cur = s[k][1]
+            k += 1
+        out[d] = cur
+    return out
+
+
 def month_end_window(dstr):
     """月底/月初資金面常態性緊張的日子，不算訊號 (28 日後或 2 日前)"""
     d = int(dstr[8:10])
@@ -575,7 +597,7 @@ def main():
         "BAMLH0A0HYM2", "SOFR", "IORB", "RPONTSYD", "DGS2", "VIXCLS", "T10Y2Y",
         "WLCFLPCL", "WRBWFRBL", "WDTGAL", "WLRRAL", "WALCL", "STLFSI4", "ICSA",
         "CPIAUCSL", "CPILFESL", "PPIFIS", "PCEPILFE", "PAYEMS", "UNRATE", "SAHMREALTIME",
-        "UMCSENT", "MICH", "DRTSCILM", "THREEFYTP10", "DEXTAUS",
+        "UMCSENT", "MICH", "DRTSCILM", "THREEFYTP10", "DEXTAUS", "DGS10",
     ])}
     print("其他來源...")
     move = safe("MOVE", yahoo, "^MOVE")
@@ -585,6 +607,8 @@ def main():
     sofr, sofr_fast = prefer_fresh(safe("SOFR (NY Fed)", nyfed_sofr), f["SOFR"])
     y2, y2_fast = prefer_fresh(safe("2Y (財政部)", treasury_2y), f["DGS2"])
     vix, vix_fast = prefer_fresh(safe("VIX (Yahoo)", yahoo, "^VIX"), f["VIXCLS"])
+    usdjpy = safe("USD/JPY", yahoo, "JPY=X")
+    sofr99 = safe("SOFR 99 百分位 (NY Fed)", nyfed_sofr_p99)
     try:
         mmf_rows = mmf_manual()
         print(f"  MMF: {len(mmf_rows)} 筆")
@@ -863,6 +887,24 @@ def main():
         print(f"  信用分層：{ct['name']}（擴大中：{'、'.join(ct['widening']) or '無'}）")
     except Exception as e:  # noqa: BLE001
         print(f"  信用分層失敗: {e}")
+        ct = None
+    try:
+        iorb_m = _ffill_on(sorted(f["IORB"]), [d for d, _ in sofr99])
+        s99 = [[d, round(v - iorb_m[d], 4)] for d, v in sofr99 if iorb_m.get(d) is not None]
+        dates = sorted({d for d, _ in (y2 or [])} | {d for d, _ in (f.get("DGS10") or [])})
+        sync = evaluate_sync(
+            dates, y2, f.get("DGS10") or [], move,
+            {"整體 HY": f["BAMLH0A0HYM2"], "單 B": f.get("BAMLH0A2HYB") or [],
+             "BB": f.get("BAMLH0A1HYBB") or [], "BBB": f.get("BAMLC0A4CBBB") or []},
+            spread, s99, f["RPONTSYD"], dxy_s, usdjpy, vix=vix, fg=fg,
+            credit_result=ct, mmf_rows=mmf_rows)
+        payload["sync"] = sync
+        print(f"  跨領域同步度：{sync['n']}/4 {sync['light_name']}｜{sync['quadrant']['name']}｜資金流向轉變 {'成立' if sync['turn']['on'] else '未成立'}")
+        if sync["light"] == "red" and stage["level"] < 1:   # 同步度紅燈時，階段尺至少升到「壓力上升」
+            stage.update(level=1, name="壓力上升", action="紅隊暫停加碼；藍隊不動；整理進場清單")
+            stage["reasons"] = stage.get("reasons", []) + ["跨領域同步度紅燈"]
+    except Exception as e:  # noqa: BLE001
+        print(f"  跨領域同步度失敗: {e}")
     write_tga_daily(tga_d, tga_flow)
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "watch_data.json")
     with open(path, "w", encoding="utf-8") as fh:

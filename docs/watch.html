@@ -90,6 +90,38 @@
   .s-alert .rule .a{color:var(--red)} .s-watch .rule .a{color:var(--amber)}
   .rule .nt{color:var(--faint);font-size:11px}
 
+  /* 跨領域同步度 */
+  #sync{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:14px}
+  #sync .k{font-size:11px;color:var(--muted);letter-spacing:.1em;margin-bottom:8px}
+  .sy-head{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-bottom:10px}
+  .sy-head .big{font-size:22px;font-weight:700}
+  .sy-head .lt{font-size:15px;font-weight:700}
+  .sy-head .sub{font-size:12px;color:var(--muted)}
+  .sy-doms{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:10px}
+  .sy-dom{border:1px solid var(--line);border-radius:6px;padding:7px 9px;background:var(--panel2);min-width:0}
+  .sy-dom.on{border-color:var(--red);background:rgba(226,96,107,.10)}
+  .sy-dom .n{font-size:13px;font-weight:600}
+  .sy-dom .d{font-size:10.5px;color:var(--faint)}
+  .sy-dom .w{font-size:11.5px;color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
+  .sy-dom.on .w{color:var(--ink)}
+  .sy-tl{margin:8px 0 4px}
+  .sy-tl .r{display:grid;grid-template-columns:64px minmax(0,1fr);gap:8px;align-items:center;font-size:11px;color:var(--muted);margin-bottom:3px}
+  .sy-tl .c{display:flex;gap:1px;height:13px}
+  .sy-tl .c span{flex:1;border-radius:1px;background:var(--panel2)}
+  .sy-tl .c span.on{background:var(--red)}
+  .sy-tl .ax{display:grid;grid-template-columns:64px minmax(0,1fr);gap:8px;font-size:10px;color:var(--faint)}
+  .sy-tl .ax div{display:flex;justify-content:space-between}
+  .sy-cont{font-size:12.5px;margin:6px 0 10px}
+  .sy-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+  .sy-quad{display:grid;grid-template-columns:52px 1fr 1fr;gap:3px;font-size:11.5px}
+  .sy-quad div{padding:6px;border-radius:4px;background:var(--panel2);color:var(--faint);border:1px solid var(--line);line-height:1.35}
+  .sy-quad div.h{background:transparent;border:0;color:var(--muted);font-size:10.5px;display:flex;align-items:center;justify-content:center;text-align:center}
+  .sy-quad div.on{color:var(--ink);border-color:var(--amber);background:rgba(224,164,88,.12)}
+  .sy-turn ul{list-style:none;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+  .sy-turn li.on{color:var(--ink)}
+  .sy-turn .t{font-size:13px;font-weight:600;margin-bottom:4px}
+  @media (max-width:860px){ .sy-doms{grid-template-columns:repeat(2,minmax(0,1fr))} .sy-two{grid-template-columns:1fr} }
+
   /* 信用分層 */
   .ct-verdict{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;padding:10px 4px 4px}
   .ct-verdict b{font-size:15px}
@@ -165,6 +197,7 @@
       <li><b>1 壓力上升</b>（系統判斷，任一成立）：HY OAS 一個月擴大 ≥100bp 或 ≥5%、STLFSI4 &gt;0 且 4 週上升 ≥0.5、VIX ≥30 → 紅隊暫停加碼，藍隊不動</li>
       <li><b>2 急性壓力</b>（系統判斷，任一成立）：VIX ≥40、非月底 SRF 大量使用、非月底 SOFR−IORB 急升 → 不接刀，不做不可逆的決定</li>
       <li><b>3 見頂與托底</b>（自行判斷）：Fed 或財政部已出手，且 STLFSI4、HY OAS 從高點回落 → 紅隊分 3 批進場，每批間隔至少 1 週</li>
+      <li><b>跨領域同步度紅燈</b>時，階段至少升到 1（同步度見下方卡片）</li>
       <li><b>4 修復</b>（自行判斷）：指標回到門檻內 → 恢復常規，檢討決策日誌</li>
     </ul>
   </details>
@@ -172,6 +205,8 @@
   <div class="why" id="stage-why"></div>
   <div id="stage-stale"></div>
 </div>
+
+<div id="sync" style="display:none"></div>
 
 <div class="two">
   <div class="box"><h2>需要注意</h2><div class="flags" id="flags"></div></div>
@@ -336,6 +371,40 @@ function row(i){
   </div>`;
 }
 
+// ---------- 跨領域同步度 ----------
+const SY_C = {none:"var(--teal)",info:"var(--muted)",yellow:"var(--amber)",red:"var(--red)"};
+function renderSync(y){
+  const el=document.getElementById("sync");
+  if(!y){ el.style.display="none"; return; }
+  el.style.display="block";
+  const md=d=>d?d.slice(5).replace("-","/"):"";
+  const doms=y.domains.map(d=>`<div class="sy-dom ${d.on?"on":""}"><div class="n">${d.on?"🔴":d.on===false?"⚪":"❔"} ${d.name}</div><div class="d">${d.desc}${d.since?`｜${md(d.since)} 起`:""}</div><div class="w">${d.on?(d.why||[]).join("、"):(d.on===null?"無資料":((d.why||[])[0]||"未惡化"))}</div></div>`).join("");
+  const T=y.timeline, ds=T.dates||[];
+  const rows=y.domains.map(d=>{
+    const segs=T.segs[d.id]||[];
+    return `<div class="r"><span>${d.name}</span><div class="c">${ds.map(x=>`<span class="${segs.some(([a,b])=>a<=x&&x<=b)?"on":""}" title="${x} ${d.name}"></span>`).join("")}</div></div>`;
+  }).join("");
+  const nrow=`<div class="r"><span>同步度</span><div class="c">${(T.n||[]).map((n,i)=>`<span style="background:${n>=3?"var(--red)":n>=2?"var(--amber)":n>=1?"#3a4a66":"var(--panel2)"}" title="${ds[i]}：${n}/4"></span>`).join("")}</div></div>`;
+  const q=y.quadrant.key, Q=(k,t,sub)=>`<div class="${q===k?"on":""}"><b>${t}</b><br>${sub}</div>`;
+  const quad=`<div class="sy-quad"><div class="h"></div><div class="h">同步度低（&lt;2）</div><div class="h">同步度高（≥2）</div>
+    <div class="h">情緒<br>恐慌</div>${Q("event","事件衝擊型","水管沒壞，常是快修復")}${Q("full","全面危機","不接刀")}
+    <div class="h">情緒<br>平靜</div>${Q("normal","正常","")}${Q("complacent","系統惡化、市場平靜","最危險")}</div>`;
+  const S=y.sentiment;
+  const turn=y.turn, ic=v=>v===true?"✅":v===false?"▫️":"❔";
+  el.innerHTML=`<div class="k">跨領域同步度（宏觀系統）：國債、信用、短期資金、美元四個領域是否同時、持續惡化｜股市情緒另列</div>
+    <div class="sy-head"><span class="big mono" style="color:${SY_C[y.light]}">${y.n}/${y.total}</span><span class="lt" style="color:${SY_C[y.light]}">${y.light_name}</span>
+      <span class="sub">≥2 領域已連續 ${y.streak_ge2} 天｜黃燈：≥2 連續 3 天；紅燈：≥3，或 ≥2 連續 5 天｜${y.date||""}</span></div>
+    <div class="sy-doms">${doms}</div>
+    ${y.contagion?`<div class="sy-cont"><b>傳染順序：</b>${y.contagion}</div>`:""}
+    <div class="sy-tl">${rows}${nrow}<div class="ax"><span></span><div class="mono"><span>${md(ds[0])}</span><span>紅格＝該領域當天惡化中（容許中斷 1 天）</span><span>${md(ds[ds.length-1])}</span></div></div></div>
+    <div class="sy-two" style="margin-top:10px">
+      <div><div class="k" style="margin-bottom:6px">背離矩陣：同步度 × 情緒（VIX ${S.vix==null?"—":S.vix.toFixed(1)}、CNN ${S.fg==null?"—":Math.round(S.fg)}）</div>${quad}
+        <div style="font-size:12px;color:var(--muted);margin-top:6px"><b style="color:var(--ink)">${y.quadrant.name}：</b>${y.quadrant.text}</div></div>
+      <div class="sy-turn"><div class="t" style="color:${turn.on?"var(--teal)":"var(--muted)"}">資金流向轉變（底部訊號）：${turn.on?"成立":"未成立"}</div>
+        <ul>${turn.checks.map(c=>`<li class="${c.on?"on":""}">${ic(c.on)} ${c.text}</li>`).join("")}</ul></div>
+    </div>`;
+}
+
 // ---------- 信用利差分層 ----------
 const CT_C = {0:"var(--teal)",1:"var(--amber)",2:"var(--amber)",3:"var(--red)",4:"var(--red)"};
 function heatColor(p){
@@ -410,7 +479,11 @@ function render(d){
 
   const hot = d.indicators.filter(i=>i.status==="alert").concat(d.indicators.filter(i=>i.status==="watch"));
   const ct = d.credit_tiers;
-  const ctFlag = ct && ct.level>=2 ? `<div class="flagrow"><span class="flag-dot" style="color:${CT_C[ct.level]}">●</span><span>信用分層：${ct.name}</span><span class="t">${ct.text}</span></div>` : "";
+  const sy = d.sync;
+  renderSync(sy);
+  const syFlag = (sy && (sy.light==="yellow"||sy.light==="red") ? `<div class="flagrow"><span class="flag-dot" style="color:${SY_C[sy.light]}">●</span><span>跨領域同步度 ${sy.n}/4：${sy.light_name}</span><span class="t">${sy.contagion||""}</span></div>` : "")
+    + (sy && sy.turn && sy.turn.on ? `<div class="flagrow"><span class="flag-dot" style="color:var(--teal)">●</span><span>資金流向轉變訊號成立</span><span class="t">同步度回落、信用由上往下收斂、MMF 連續流出</span></div>` : "");
+  const ctFlag = syFlag + (ct && ct.level>=2 ? `<div class="flagrow"><span class="flag-dot" style="color:${CT_C[ct.level]}">●</span><span>信用分層：${ct.name}</span><span class="t">${ct.text}</span></div>` : "");
   document.getElementById("flags").innerHTML = ctFlag + (hot.length ? hot.map(i=>
     `<div class="flagrow"><span class="flag-dot" style="color:${i.status==="alert"?"var(--red)":"var(--amber)"}">●</span>
      <span>${i.name} <span class="mono">${fmtVal(i,i.value)}</span>${i.stale?'<span class="stale-tag">過期</span>':""}</span><span class="t">${i.status==="alert"?i.action:(i.note||i.rule)}</span></div>`).join("")
