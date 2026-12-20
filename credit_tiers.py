@@ -11,6 +11,7 @@
   高低：一年位置（近 252 個交易日的百分位）。
 
 純函式、不連網；liquidity-dashboard（每日觀察）與 us-sector-weekly（資金足跡週報）共用同一份邏輯。
+兩個 repo 各放一份相同的檔案：改門檻或規則時，兩邊一起改。
 """
 
 TIER_RULES = {
