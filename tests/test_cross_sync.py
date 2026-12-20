@@ -107,3 +107,56 @@ def test_weekly_table():
     r = run(y10=jump(4.8, 5.0, last=4))
     t = cs.weekly_table(r, D[-5:])
     assert t["rows"][0]["days_on"] >= 3 and len(t["n"]) == 5
+
+
+# ---------------- 當晚還沒公布的序列 ----------------
+def test_unpublished_series_carry_previous_day():
+    # 信用、SOFR、10Y 最新一天還沒公布：沿用前一天，燈號不會因此熄掉
+    assert not cs.calendar_noise(D[-1]) and not cs.calendar_noise(D[-2])
+    wide = {"整體 HY": ser([3.5] * (N - 5) + [3.9] * 5)[:-1]}
+    r = run(y10=jump(4.8, 5.0)[:-1], tiers=wide, sofr_iorb=ser([0.01] * (N - 3) + [0.08] * 3)[:-1], sofr99=flat(0.08)[:-1])
+    dom = {d["id"]: d for d in r["domains"]}
+    assert r["date"] == D[-1] and r["n"] == 3 and r["light"] == "red"
+    assert all(dom[k]["asof"] == D[-2] for k in ("rates", "credit", "funding")) and dom["usd"]["asof"] == D[-1]
+
+
+def test_stale_series_are_not_carried_forever():
+    r = run(tiers={"整體 HY": ser([3.5] * (N - 8) + [3.9] * 8)[:-3]}, sofr_iorb=flat(0.2)[:-3])
+    dom = {d["id"]: d for d in r["domains"]}
+    assert dom["credit"]["on"] is None and dom["credit"]["missing"] == ["整體 HY"]
+    assert dom["funding"]["on"] is False and dom["funding"]["missing"] == ["SOFR"]
+
+
+def test_carry_does_not_fill_gaps_inside_history():
+    s = [x for x in flat(1.0) if x[0] != D[-3]]
+    assert cs.carry_date(s, D[-3], D, 2) == D[-3]
+    assert cs.carry_date(s[:-1], D[-1], D, 2) == D[-2]
+    assert cs.carry_date([], D[-1], D, 2) is None
+
+
+def test_carried_month_end_funding_reading_is_ignored():
+    # 10/5（一）SOFR 只到 10/2（五）：月初讀數偏高，不能沿用成惡化
+    i = D.index("2026-10-05")
+    S = {"y2": [], "y10": [], "move": [], "credit": {}, "sofr_iorb": [["2026-10-02", 0.3]], "sofr99_iorb": [], "srf": [], "dxy": [], "usdjpy": []}
+    f = cs.day_flags("2026-10-05", S, cs.SYNC_RULES, lambda nm, s: cs.carry_date(s, "2026-10-05", D[:i + 1], 2))
+    assert f["funding"]["on"] is False
+
+
+def test_yahoo_fx_dates_use_market_timezone(monkeypatch):
+    import json
+    from datetime import datetime, timezone
+    import fetch_watch as fw
+
+    def ts(*a):
+        return int(datetime(*a, tzinfo=timezone.utc).timestamp())
+
+    def fake(name, stamps):
+        res = {"meta": {"exchangeTimezoneName": name}, "timestamp": stamps,
+               "indicators": {"quote": [{"close": [float(i + 1) for i in range(len(stamps))]}]}}
+        monkeypatch.setattr(fw, "http_get", lambda url: json.dumps({"chart": {"result": [res]}}))
+        return fw.yahoo("X")
+    # 夏令：週日 23:00 UTC＝倫敦週一 00:00；週四 23:00 UTC＝週五
+    assert [d for d, _ in fake("Europe/London", [ts(2026, 7, 12, 23), ts(2026, 7, 16, 23)])] == ["2026-07-13", "2026-07-17"]
+    # 冬令不變；週六的即時報價丟掉；同一天取最後一筆
+    assert fake("Europe/London", [ts(2026, 12, 18), ts(2026, 12, 18, 21), ts(2026, 12, 19)]) == [["2026-12-18", 2.0]]
+    assert [d for d, _ in fake("America/New_York", [ts(2026, 7, 13, 13, 30)])] == ["2026-07-13"]

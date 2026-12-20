@@ -60,10 +60,16 @@ def domain_flags(dates, S, R, only=None):
 
 
 def live_flags(dates, S, R):
-    """當晚 23:00 UTC 跑的時候，當天那一筆真正看得到的：
-    2Y（財政部當天公布）、MOVE、SRF、匯率有；10Y（FRED）、ICE 利差、SOFR 要隔一個工作日。"""
-    T = dict(S, y10=[], credit={}, sofr_iorb=[], sofr99_iorb=[])
-    return domain_flags(dates, T, R)
+    """當晚 23:00 UTC 跑的時候看到的：2Y（財政部當天公布）、MOVE、SRF、匯率有當天的；
+    10Y（FRED）、信用利差、SOFR 要隔一個工作日，與 evaluate_sync 一樣沿用前一個交易日。"""
+    late = {"10Y", "SOFR", "SOFR 99 百分位"} | set(S["credit"])
+    out = {k: [] for k in KEYS}
+    for i, d in enumerate(dates):
+        e = dates[i - 1] if i else None
+        f = cs.day_flags(d, S, R, lambda nm, s: (e if nm in late else d) if s else None)
+        for k in KEYS:
+            out[k].append(f[k]["on"])
+    return out
 
 
 def counts(flags):
@@ -220,7 +226,8 @@ def run_sample(name, dates, S, spx, h, dd, ev_th):
     w = ("yellow", "red")
     res["live"] = {"full_warn": sum(x in w for x in lt), "live_warn": sum(x in w for x in lt_live),
                    "full_red": lt.count("red"), "live_red": lt_live.count("red"),
-                   "missed": sum(a in w and b not in w for a, b in zip(lt, lt_live))}
+                   "missed": sum(a in w and b not in w for a, b in zip(lt, lt_live)),
+                   "extra": sum(b in w and a not in w for a, b in zip(lt, lt_live))}
     res["grid"] = sensitivity(dates, S, flags, fwd, events, dd)
     rows = [{"date": d, "n": ns[i], "light": lt[i], "light_live": lt_live[i],
              **{k: {True: 1, False: 0, None: ""}[flags[k][i]] for k in KEYS},
@@ -257,9 +264,9 @@ def report(samples, h, dd, ev_th, quality, notes):
             L.append(f"| {NAMES[k]} | {pc(x['share'])} | {x['missing']} | {rate(x)} | {pc(x['ret'], 1)} |")
         v = s["live"]
         L += ["", "### 當晚實際看得到的燈號", "",
-              "每天 23:00 UTC 執行時，當天的 ICE 利差、SOFR、FRED 10Y 還沒公布，那幾個領域當天會是「沒有資料」。", "",
+              "每天 23:00 UTC 執行時，當天的 ICE 利差、SOFR、FRED 10Y 還沒公布，先沿用前一個交易日的判斷，隔天再更正。", "",
               "| | 資料到齊 | 當晚 |", "|---|---|---|", f"| 黃＋紅 天數 | {v['full_warn']} | {v['live_warn']} |",
-              f"| 紅燈天數 | {v['full_red']} | {v['live_red']} |", "", f"該亮黃／紅、當晚卻沒亮：**{v['missed']} 天**。"]
+              f"| 紅燈天數 | {v['full_red']} | {v['live_red']} |", "", f"該亮黃／紅、當晚卻沒亮：**{v['missed']} 天**；當晚亮了、資料到齊後不該亮：**{v['extra']} 天**。"]
         L += ["", "### 大跌事件", "", "| 高點 | 跌破日 | 谷底 | 跌幅 | 首次亮燈 |", "|---|---|---|---|---|"]
         for r in s["recall"]:
             L.append(f"| {r['peak']} | {r['breach']} | {r['trough']} | {r['depth']:.1f}% | "

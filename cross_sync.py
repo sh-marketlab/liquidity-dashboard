@@ -21,6 +21,7 @@ from datetime import date
 
 SYNC_RULES = {
     "n_days": 60,              # 時間軸與持續天數看最近 60 個交易日
+    "carry_days": 2,           # 序列還沒公布最新一天時，最多沿用幾個交易日前的判斷
     # 國債
     "rate_win": 10, "rate_up_bp": 15,
     "move_hot_pct": 80, "move_win": 10,
@@ -171,23 +172,71 @@ def usd_flag(d, dxy, usdjpy, R):
     return (bool(hits) if have else None), hits
 
 
+# ---------------- 還沒公布的序列：沿用前一個交易日 ----------------
+def carry_date(s, d, dates, max_days):
+    """序列 s 在 d 日該用哪一天的資料：d 有資料→d；還沒公布（s 最後一筆早於 d）→最後一筆，
+    但落後超過 max_days 個交易日就不沿用（回傳 None）。歷史中間的缺口不補，回傳 d 交給原本的規則處理。"""
+    if not s:
+        return None
+    last = s[-1][0]
+    if last >= d:
+        return d
+    return last if sum(1 for x in dates if last < x <= d) <= max_days else None
+
+
+def day_flags(d, S, R, asof):
+    """每個領域當天的判斷，各序列可用不同日期的資料。
+    S：y2、y10、move、credit{名稱: 序列}、sofr_iorb、sofr99_iorb、srf、dxy、usdjpy
+    asof(序列名稱, 序列) → 該用的日期，None＝沒有可用資料
+    回傳 {領域: {"on", "why", "asof"（用到的最舊資料日）, "missing"（沒有可用資料的序列）}}"""
+    parts = {
+        "rates": [("2Y", S["y2"], lambda e, s: rates_flag(e, s, [], [], R)),
+                  ("10Y", S["y10"], lambda e, s: rates_flag(e, [], s, [], R)),
+                  ("MOVE", S["move"], lambda e, s: rates_flag(e, [], [], s, R))],
+        "credit": [(nm, s, lambda e, s, nm=nm: credit_flag(e, {nm: s}, R)) for nm, s in S["credit"].items()],
+        "funding": [("SOFR", S["sofr_iorb"], lambda e, s: funding_flag(e, s, [], [], R)),
+                    ("SOFR 99 百分位", S["sofr99_iorb"], lambda e, s: funding_flag(e, [], s, [], R)),
+                    ("SRF", S["srf"], lambda e, s: funding_flag(e, [], [], s, R))],
+        "usd": [("DXY", S["dxy"], lambda e, s: usd_flag(e, s, [], R)),
+                ("USD/JPY", S["usdjpy"], lambda e, s: usd_flag(e, [], s, R))],
+    }
+    out = {}
+    for k, ps in parts.items():
+        if k == "funding" and calendar_noise(d):
+            on, why = funding_flag(d, [], [], [], R)
+            out[k] = {"on": on, "why": why, "asof": d, "missing": []}
+            continue
+        have, hits, used, missing = False, [], [], []
+        for nm, s, fn in ps:
+            e = asof(nm, s)
+            if e is None:
+                missing.append(nm)
+                continue
+            on, why = fn(e, s)
+            used.append(e)
+            have = have or on is not None
+            if not (k == "funding" and calendar_noise(e)):   # 沿用到月底／繳稅日的讀數也不計
+                hits += why
+        out[k] = {"on": bool(hits) if have else None, "why": hits, "asof": min(used) if used else None, "missing": missing}
+    return out
+
+
 # ---------------- 主函式 ----------------
 def evaluate_sync(dates, y2, y10, move, credit_tiers_series, sofr_iorb, sofr99_iorb, srf,
                   dxy, usdjpy, vix=None, fg=None, credit_result=None, mmf_rows=None, R=SYNC_RULES):
     """dates：美股交易日（由舊到新）。各序列為 [[日期, 值]]。
     credit_result：credit_tiers.evaluate_tiers 的結果（資金流向轉變要看信用由上往下收斂）。
-    mmf_rows：[{"date", "total", "institutional"}]（週資料）。"""
+    mmf_rows：[{"date", "total", "institutional"}]（週資料）。
+    最新一天還沒公布的序列沿用前一個交易日（見 carry_date）；隔天資料到齊後重算，歷史會自動更正。"""
+    S = {"y2": y2, "y10": y10, "move": move, "credit": credit_tiers_series, "sofr_iorb": sofr_iorb,
+         "sofr99_iorb": sofr99_iorb, "srf": srf, "dxy": dxy, "usdjpy": usdjpy}
     dates = [d for d in dates][-(R["n_days"] + R["turn_lookback"]):]
     days = []
     for d in dates:
-        f = {
-            "rates": rates_flag(d, y2, y10, move, R),
-            "credit": credit_flag(d, credit_tiers_series, R),
-            "funding": funding_flag(d, sofr_iorb, sofr99_iorb, srf, R),
-            "usd": usd_flag(d, dxy, usdjpy, R),
-        }
-        n = sum(1 for k in f if f[k][0])
-        days.append({"d": d, "n": n, "flags": {k: v[0] for k, v in f.items()}, "why": {k: v[1] for k, v in f.items()}})
+        f = day_flags(d, S, R, lambda nm, s: carry_date(s, d, dates, R["carry_days"]))
+        n = sum(1 for k in f if f[k]["on"])
+        days.append({"d": d, "n": n, "flags": {k: v["on"] for k, v in f.items()}, "why": {k: v["why"] for k, v in f.items()},
+                     "asof": {k: v["asof"] for k, v in f.items()}, "missing": {k: v["missing"] for k, v in f.items()}})
 
     def streak(cond):
         k = 0
@@ -197,7 +246,7 @@ def evaluate_sync(dates, y2, y10, move, credit_tiers_series, sofr_iorb, sofr99_i
             k += 1
         return k
 
-    today = days[-1] if days else {"n": 0, "flags": {}, "why": {}, "d": None}
+    today = days[-1] if days else {"n": 0, "flags": {}, "why": {}, "asof": {}, "missing": {}, "d": None}
     s_y = streak(lambda x: x["n"] >= R["yellow_n"])
     if today["n"] >= R["red_n"] or s_y >= R["red_days_at_yellow_n"]:
         light = "red"
@@ -280,7 +329,8 @@ def evaluate_sync(dates, y2, y10, move, credit_tiers_series, sofr_iorb, sofr99_i
         "date": today["d"], "n": today["n"], "total": len(DOMAINS),
         "light": light, "light_name": LIGHT_NAME[light], "streak_ge2": s_y,
         "domains": [{"id": k, "name": n, "desc": ds, "on": today["flags"].get(k), "why": today["why"].get(k) or [],
-                     "since": starts.get(k)} for k, n, ds in DOMAINS],
+                     "since": starts.get(k), "asof": today["asof"].get(k), "missing": today["missing"].get(k) or []}
+                    for k, n, ds in DOMAINS],
         "contagion": contagion,
         "timeline": {"dates": [x["d"] for x in show], "segs": timeline,
                      "n": [x["n"] for x in show]},

@@ -378,7 +378,7 @@ function renderSync(y){
   if(!y){ el.style.display="none"; return; }
   el.style.display="block";
   const md=d=>d?d.slice(5).replace("-","/"):"";
-  const doms=y.domains.map(d=>`<div class="sy-dom ${d.on?"on":""}"><div class="n">${d.on?"🔴":d.on===false?"⚪":"❔"} ${d.name}</div><div class="d">${d.desc}${d.since?`｜${md(d.since)} 起`:""}</div><div class="w">${d.on?(d.why||[]).join("、"):(d.on===null?"無資料":((d.why||[])[0]||"未惡化"))}</div></div>`).join("");
+  const doms=y.domains.map(d=>`<div class="sy-dom ${d.on?"on":""}"><div class="n">${d.on?"🔴":d.on===false?"⚪":"❔"} ${d.name}</div><div class="d">${d.desc}${d.since?`｜${md(d.since)} 起`:""}</div><div class="w">${d.on?(d.why||[]).join("、"):(d.on===null?"無資料":((d.why||[])[0]||"未惡化"))}</div>${d.asof&&d.asof<y.date?`<div class="d">部分資料到 ${md(d.asof)}，先沿用</div>`:""}${(d.missing||[]).length?`<div class="d">⚠️ 缺：${d.missing.join("、")}</div>`:""}</div>`).join("");
   const T=y.timeline, ds=T.dates||[];
   const rows=y.domains.map(d=>{
     const segs=T.segs[d.id]||[];

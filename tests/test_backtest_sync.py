@@ -62,7 +62,7 @@ def test_flags_do_not_look_ahead():
 
 
 def test_live_light_matches_production_with_late_series():
-    # 當晚：ICE 利差、SOFR、10Y 缺最後一筆，evaluate_sync 的結果要與 lights(today=...) 相同
+    # 當晚：ICE 利差、SOFR、10Y 缺最後一筆（沿用前一日），evaluate_sync 的結果要與 lights(today=...) 相同
     D, S = market(2)
     R = cs.SYNC_RULES
     lt = bt.lights(bt.counts(bt.domain_flags(D, S, R)), R, today=bt.counts(bt.live_flags(D, S, R)))
