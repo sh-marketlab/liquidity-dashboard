@@ -15,6 +15,7 @@ import urllib.request
 from cross_sync import evaluate_sync
 from credit_tiers import FRED_IDS as CREDIT_TIER_IDS, evaluate_tiers
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 FRED_KEY = os.environ.get("FRED_API_KEY", "").strip()
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -81,11 +82,15 @@ def yahoo(symbol, rng="2y"):
     res = data["chart"]["result"][0]
     ts = res["timestamp"]
     closes = res["indicators"]["quote"][0]["close"]
-    out = []
+    # 日期要用該市場的時區：匯率日線從倫敦 00:00 起算，夏令時間是 UTC 前一天 23:00，用 UTC 會早標一天
+    name = (res.get("meta") or {}).get("exchangeTimezoneName")
+    tz = ZoneInfo(name) if name else timezone.utc
+    out = {}
     for t, c in zip(ts, closes):
-        if c is not None:
-            out.append([datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%d"), round(float(c), 4)])
-    return out
+        d = datetime.fromtimestamp(t, tz=tz)
+        if c is not None and d.weekday() < 5:      # 週末的即時報價不是交易日
+            out[d.strftime("%Y-%m-%d")] = round(float(c), 4)
+    return [[d, v] for d, v in sorted(out.items())]
 
 
 def cnn_fear_greed():
