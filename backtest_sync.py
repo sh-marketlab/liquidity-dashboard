@@ -307,7 +307,13 @@ def load():
     def p99():
         data = json.loads(fw.http_get("https://markets.newyorkfed.org/api/rates/secured/sofr/search.json"
                                       f"?startDate=2018-04-01&endDate={fw.TODAY.isoformat()}"))
-        return [[r["effectiveDate"], float(r["percentPercentile99"])] for r in data["refRates"] if r.get("percentPercentile99") is not None]
+        out = []
+        for r in data["refRates"]:
+            try:
+                out.append([r["effectiveDate"], float(r["percentPercentile99"])])
+            except (KeyError, TypeError, ValueError):   # 少數日期 NY Fed 沒給數字（例如 "NA"）
+                pass
+        return out
 
     F = {k: get(k, fw.fred, k, years=10) for k in ("DGS2", "DGS10", "SOFR", "IORB", "IOER", "RPONTSYD", "BAA10Y",
                                                  "BAMLH0A0HYM2", "BAMLH0A2HYB", "BAMLH0A1HYBB", "BAMLC0A4CBBB")}
